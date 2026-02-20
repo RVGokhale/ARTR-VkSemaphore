@@ -1,0 +1,2135 @@
+//Header files
+#include<windows.h> 
+#include<stdio.h> //for file input output (fileI/O) functions
+#include<stdlib.h>//for exit()
+
+//Vulkan-related header files
+#define VK_USE_PLATFORM_WIN32_KHR
+
+#include<vulkan/vulkan.h>
+#include "VK.h" //created by me
+
+//Vulkan-related libraries
+#pragma comment(lib,  "vulkan-1.lib")
+
+#define WIN_WIDTH 500
+#define WIN_HEIGHT 500
+
+
+//Global Function Declarations
+LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+
+//Global Variable declarations
+HWND ghwnd = NULL;//g = global
+BOOL gbActiveWindow = FALSE;
+BOOL gbFullScreen = FALSE;
+BOOL gbEscapeKeyIsPressed = FALSE;
+
+DWORD dwStyle;
+WINDOWPLACEMENT wpPrev;
+
+char gszLogFileName[] = "Log.txt";
+FILE *gpFile = NULL;
+
+const char* gpszAppName = "ARTR";
+
+//==============================Vulkan-related Global variables
+//---Instance-Extension Related variables
+uint32_t enabledInstanceExtensionCount = 0;
+const char* enabledInstanceExtensionNames_array[2];//VK_KHR_SURFACE_EXTENSION_NAME, and VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+
+//---Instance-Related variables
+VkInstance vkInstance = VK_NULL_HANDLE;
+
+//---Vulkan Presentation Surface  Object
+VkSurfaceKHR vkSurfaceKHR = VK_NULL_HANDLE;
+
+//--- Vulkan physical device related
+VkPhysicalDevice vkPhysicalDevice_selected = VK_NULL_HANDLE;
+uint32_t graphicsQueueFamilyIndex_selected = UINT32_MAX;
+VkPhysicalDeviceMemoryProperties vkPhysicalDeviceMemoryProperties;
+
+//--- PrintVkInfo related.
+uint32_t physicalDeviceCount = 0;
+VkPhysicalDevice* vkPhysicalDevice_array = NULL;
+
+//--- Device-Extension Related Variables
+uint32_t enabledDeviceExtensionCount = 0;
+const char* enabledDeviceExtensionNames_array[1];//VK_KHR_SWAPCHAIN_EXTENSION_NAME
+
+//--- Vulkan Device
+VkDevice vkDevice = VK_NULL_HANDLE;
+
+//--- Device queue
+VkQueue vkQueue = VK_NULL_HANDLE;
+
+//--- Color format and color space
+VkFormat vkFormat_color = VK_FORMAT_UNDEFINED;
+VkColorSpaceKHR vkColorSpaceKHR = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+
+//--- Presentation mode
+VkPresentModeKHR vkPresentModeKHR = VK_PRESENT_MODE_FIFO_KHR;
+
+//--- Swapchain related
+int winWidth = WIN_WIDTH;
+int winHeight = WIN_HEIGHT;
+VkSwapchainKHR vkSwapchainKHR = VK_NULL_HANDLE;
+VkExtent2D vkExtent2D_swapchain;
+
+//--- Swapchain Image and ImageView related
+uint32_t swapchainImageCount = UINT32_MAX;
+VkImage* swapchainImage_array = NULL;
+VkImageView* swapchainImageView_array = NULL;
+
+//--- Command Pool
+VkCommandPool vkCommandPool = VK_NULL_HANDLE;
+
+//---Command Buffers
+VkCommandBuffer* vkCommandBuffer_array = NULL;
+
+//--- RenderPass
+VkRenderPass vkRenderPass = VK_NULL_HANDLE;
+
+//--- Framebuffer
+VkFramebuffer* vkFramebuffer_array = NULL;
+
+//--- FencesAndSemaphores
+VkSemaphore vkSemaphore_backBuffer = VK_NULL_HANDLE;
+VkSemaphore vkSemaphore_renderComplete = VK_NULL_HANDLE;
+VkFence* vkFence_array = NULL;
+
+//--- Clear colors
+VkClearColorValue vkClearColorValue;
+
+//--- Render
+BOOL bInitialized = FALSE;
+uint32_t currentImageIndex = UINT32_MAX;
+
+//Entry-Point Function
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLine, int iCmdShow)
+{
+	//functions prototypes
+	VkResult initialize(void);
+	VkResult display(void);
+	void update(void);
+	void uninitialize(void);
+
+	//variable declarations
+	WNDCLASSEX wndclass; 
+	HWND hwnd;
+	MSG msg;
+	TCHAR szAppName[255];
+	BOOL bDone = FALSE;
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	gpFile = fopen(gszLogFileName, "w");
+	if(gpFile == NULL)
+	{
+		MessageBox(NULL, TEXT("WinMain() Failed To Create Log File. Exitting !!!"), TEXT("Error"), MB_OK);
+		exit(0);
+	}
+	else
+	{
+		fprintf(gpFile, "WinMain() Started Successfully.\n");
+	}
+
+	//code
+	wsprintf(szAppName, TEXT("%s"), gpszAppName);
+
+	//Initialization of WNDCLASSEX structure
+	wndclass.cbSize = sizeof(WNDCLASSEX);
+	wndclass.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+	wndclass.cbClsExtra = 0; 
+	wndclass.cbWndExtra = 0; 
+	wndclass.lpfnWndProc = WndProc; 
+	wndclass.hInstance = hInstance;
+	wndclass.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+	wndclass.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(MYICON));//the integer given to be converted into resource
+	wndclass.hCursor = LoadCursor(NULL, IDC_ARROW);  
+	wndclass.lpszClassName = szAppName;
+	wndclass.lpszMenuName = NULL;
+	wndclass.hIconSm = LoadIcon(hInstance, MAKEINTRESOURCE(MYICON));//the integer given to be converted into resource
+
+	//Registering above WNDCLASSEX
+	RegisterClassEx(&wndclass);
+
+	//Create Window
+	int screenWidth = GetSystemMetrics(SM_CXSCREEN);
+	int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+
+	hwnd  = CreateWindowEx(WS_EX_APPWINDOW,
+		szAppName,
+	    TEXT("Rama-Vulkan"), 
+		WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VISIBLE,
+		screenWidth / 2 - WIN_WIDTH /2,
+		screenHeight / 2 - WIN_HEIGHT / 2,
+		WIN_WIDTH, 
+		WIN_HEIGHT, 
+		NULL, 
+		NULL, 
+		hInstance,
+		NULL); 
+
+	ghwnd = hwnd;
+
+	//Vulkan initialization
+	vkResult = initialize();
+	if(vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "WinMain() > initialize() Failed.\n");
+		DestroyWindow(hwnd);
+		hwnd = NULL;
+	}
+	else
+	{
+		fprintf(gpFile, "WinMain()  > initialize() Successfull.\n");
+	}
+
+	//Show Window
+	ShowWindow(hwnd, iCmdShow); 
+	UpdateWindow(hwnd);
+
+	//Foregrounding and focusing the window
+	SetForegroundWindow(hwnd); // hwnd and not ghwnd coz still we are local to main where it is hwnd.
+	SetFocus(hwnd);// to bring focus on our window.
+
+	//Game Loop
+	while (bDone == FALSE)
+	{
+		if (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+		{
+			if (msg.message == WM_QUIT)
+				bDone = TRUE;
+			else
+			{
+				TranslateMessage(&msg);
+				DispatchMessage(&msg);
+			}
+		}
+		else
+		{
+			if (gbActiveWindow == TRUE)
+			{
+				if (gbEscapeKeyIsPressed == TRUE)
+					bDone = TRUE;
+			}
+			//Render the scene
+			display();
+
+			//update the scende
+			update();
+		}
+	}
+	uninitialize();
+
+	return((int)msg.wParam);
+}
+
+//Call Back Function
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
+{
+	//Function declaration
+	void ToggleFullScreen(void);
+	void resize(int, int);
+	void uninitialize(void);
+
+	//variable declarations
+
+	//code
+	switch (iMsg)
+	{
+	case WM_CREATE:
+		memset(&wpPrev, 0, sizeof(WINDOWPLACEMENT));
+		wpPrev.length = sizeof(WINDOWPLACEMENT);
+		break;
+	case WM_SETFOCUS:
+		gbActiveWindow = TRUE;
+		break;
+	case WM_KILLFOCUS:
+		gbActiveWindow = FALSE;
+		break;
+	case WM_ERASEBKGND://EraseBackGround
+//		return(0);
+		break;
+	case WM_CHAR:
+		switch (wParam)
+		{
+		case 'F':
+		case 'f':
+			if (gbFullScreen == FALSE)
+			{
+				ToggleFullScreen();
+				gbFullScreen = TRUE;
+			}
+			else
+			{
+				ToggleFullScreen();
+				gbFullScreen = FALSE;
+			}
+			break;
+		default:
+			break;
+		}
+		break;
+	case WM_KEYDOWN:
+		switch (wParam)
+		{
+		case VK_ESCAPE: 
+			if (gbEscapeKeyIsPressed == FALSE)
+				gbEscapeKeyIsPressed = TRUE;
+			break;
+		default:
+			break;
+		}
+		break;
+	case WM_SIZE:
+		resize(LOWORD(lParam), HIWORD(lParam));
+		break;
+	case WM_CLOSE:
+		uninitialize();
+		break;
+	case WM_DESTROY:
+		PostQuitMessage(0);
+		break;
+	default:
+		break;
+	}
+
+	return(DefWindowProc(hwnd, iMsg, wParam, lParam));
+}
+
+void ToggleFullScreen(void)
+{
+	//variable declarations
+	static DWORD dwStyle;
+	static WINDOWPLACEMENT wp;
+	MONITORINFO mi;
+
+	//code
+	wp.length = sizeof(WINDOWPLACEMENT);
+
+	if (gbFullScreen == FALSE)
+	{
+		dwStyle = GetWindowLong(ghwnd, GWL_STYLE); // give me long type of a value of my window, with its style. GWL = Get Window Long and put it in dwStyle
+		if (dwStyle & WS_OVERLAPPEDWINDOW)
+		{
+			mi.cbSize = sizeof(MONITORINFO);
+
+			if (GetWindowPlacement(ghwnd, &wp) && GetMonitorInfo(MonitorFromWindow(ghwnd, MONITORINFOF_PRIMARY), &mi))//&wp is parameterized ret value, it is passed empty and gets filled by the funciton
+			{
+				SetWindowLong(ghwnd, GWL_STYLE, dwStyle & ~WS_OVERLAPPEDWINDOW);
+				SetWindowPos(ghwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+			}
+			ShowCursor(FALSE); //hide cursor
+			gbFullScreen = TRUE;
+		}
+	}
+	else
+	{
+		SetWindowLong(ghwnd, GWL_STYLE, dwStyle | WS_OVERLAPPEDWINDOW);
+		SetWindowPlacement(ghwnd, &wp);
+		SetWindowPos(ghwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOZORDER | SWP_FRAMECHANGED);
+		ShowCursor(TRUE);
+		gbFullScreen = FALSE;
+	}
+}
+
+VkResult initialize(void)
+{
+	//functions prototypes
+	VkResult createVulkanInstance(void);
+	VkResult getSupportedSurface(void);
+	VkResult getPhysicalDevice(void);
+	VkResult printVkInfo(void);
+	VkResult fillDeviceExtensionNames(void);
+	void getDeviceQueue(void);
+	VkResult createSwapchain(VkBool32);
+	VkResult createImagesAndImageViews(void);
+	VkResult createCommandPool(void);
+	VkResult createCommandBuffers(void);
+	VkResult createRenderPass(void);
+	VkResult createFramebuffers(void);
+	VkResult createSemaphores(void);
+	VkResult createFences(void);
+	VkResult buildCommandBuffers(void);
+
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	vkResult = createVulkanInstance();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "WinMain() > initialize() > createVulkanInstance() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "WinMain()  > initialize() >createVulkanInstance() Successfull.\n");
+	}
+
+	//----------- create Vulkan Presentation Surface
+	vkResult = getSupportedSurface();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "initialize() > getSupportedSurface() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > getSupportedSurface() Successfull.\n");
+	}
+
+	//----------- Get physical Device and its queue family index
+	vkResult = getPhysicalDevice();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "initialize() > getPhysicalDevice() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > getPhysicalDevice() Successfull.\n");
+	}
+
+	//----------- Print Vulkan Info
+	vkResult = printVkInfo();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "initialize() > printVkInfo() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > printVkInfo() Successfull.\n");
+	}
+
+	//----------- Vulkan Device
+	vkResult = createVulkanDevice();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "initialize() > createVulkanDevice() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createVulkanDevice() Successfull.\n");
+	}
+
+	//----------- Get Device Queue
+	getDeviceQueue();
+
+	//----------- Swapchain
+	vkResult = createSwapchain(VK_FALSE);
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createSwapchain() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createSwapchain() Successfull.\n");
+	}
+
+	//----------- SwapchainImagesAndImageView
+	vkResult = createImagesAndImageViews();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createImagesAndImageViews() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createImagesAndImageViews() Successfull.\n");
+	}
+
+	//----------- CommandPool
+	vkResult = createCommandPool();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createCommandPool() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createCommandPool() Successfull.\n");
+	}
+
+	//----------- CommandBuffers
+	vkResult = createCommandBuffers();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createCommandBuffers() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createCommandBuffers() Successfull.\n");
+	}
+
+	//----------- RenderPass
+	vkResult = createRenderPass();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createRenderPass() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createRenderPass() Successfull.\n");
+	}
+
+	//----------- Framebuffer
+	vkResult = createFramebuffers();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createFramebuffers() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createFramebuffers() Successfull.\n");
+	}
+
+	//----------- Semaphore
+	vkResult = createSemaphores();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createSemaphores() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createSemaphores() Successfull.\n");
+	}
+
+	//----------- Fences 
+	vkResult = createFences();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > createFences() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > createFences() Successfull.\n");
+	}
+
+	//****************** INITIALIZE CLEAR COLOR VALUES === analogus to glClearColor() of OpenGL.
+	memset((void*)&vkClearColorValue, 0, sizeof(VkClearColorValue));
+	vkClearColorValue.float32[0] = 0.0f;
+	vkClearColorValue.float32[1] = 0.0f;
+	vkClearColorValue.float32[2] = 1.0f;
+	vkClearColorValue.float32[3] = 1.0f;
+
+	//----------- BuildCommandBuffers 
+	vkResult = buildCommandBuffers();
+	if (vkResult != VK_SUCCESS)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "initialize() > buildCommandBuffers() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "initialize() > buildCommandBuffers() Successfull.\n");
+	}
+
+	//----------- Initialization is complete
+	bInitialized = TRUE;
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+
+void resize(int width, int height)
+{
+	//code
+}
+
+VkResult display(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//If control comes here, before initialization gets completed, return FALSE.
+	if(bInitialized == FALSE)
+	{
+		fprintf(gpFile, "display() : Initialization yet not complete\n");
+		return((VkResult)VK_FALSE);
+	}
+
+	//code of display()
+	//Acquire  index of next swapchainImage.
+	vkResult = vkAcquireNextImageKHR(vkDevice,
+		vkSwapchainKHR,
+		UINT64_MAX,//time out in nanoseconds 
+		vkSemaphore_backBuffer,
+		VK_NULL_HANDLE, //Fence
+		&currentImageIndex);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "display() > vkAcquireNextImageKHR() Failed.\n");
+		return(vkResult);
+	}
+
+	//Use fence to allow host to wait for completion of execution of previous command buffer.
+	vkResult = vkWaitForFences(vkDevice,
+		1, //wait for how many fences?
+		&vkFence_array[currentImageIndex],
+		VK_TRUE,
+		UINT64_MAX);
+
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "display() > vkWaitForFences() Failed.\n");
+		return(vkResult);
+	}
+
+	//Now, make the fences ready for execution of next command buffer
+	vkResult = vkResetFences(vkDevice,
+		1,//count of fences
+		&vkFence_array[currentImageIndex]);
+
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "display() > vkResetFences() Failed.\n");
+		return(vkResult);
+	}
+
+	//One of the member of VkSubmitInfo structure requires array of pipeline stages. We have only 1 of
+	//completion of color attachment output. Still we need one member array.
+	const VkPipelineStageFlags waitDstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	
+	//Declare, memset, and initialize VkSubmitInfo structure
+	VkSubmitInfo vkSubmitInfo;
+	memset((void*)&vkSubmitInfo, 0, sizeof(VkSubmitInfo));
+
+	vkSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	vkSubmitInfo.pNext = NULL;
+	vkSubmitInfo.pWaitDstStageMask = &waitDstStageMask;
+	vkSubmitInfo.waitSemaphoreCount = 1;
+	vkSubmitInfo.pWaitSemaphores = &vkSemaphore_backBuffer;
+	vkSubmitInfo.commandBufferCount = 1;
+	vkSubmitInfo.pCommandBuffers = &vkCommandBuffer_array[currentImageIndex];
+	vkSubmitInfo.signalSemaphoreCount = 1;
+	vkSubmitInfo.pSignalSemaphores = &vkSemaphore_renderComplete;
+
+	//Now submit above work to the queue
+	vkResult = vkQueueSubmit(vkQueue,
+		1,//how many
+		&vkSubmitInfo,
+		vkFence_array[currentImageIndex]);
+
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "display() >vkQueueSubmit() Failed.\n");
+		return(vkResult);
+	}
+
+	fprintf(gpFile, "display() : Here 5b\n");
+
+	//We are going to present rendered image after declaring, memsetting and initializing VkPresentInfoKHR structure
+	VkPresentInfoKHR vkPresentInfoKHR;
+	memset((void*)&vkPresentInfoKHR, 0, sizeof(VkPresentInfoKHR));
+
+	vkPresentInfoKHR.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+	vkPresentInfoKHR.pNext = NULL;
+	vkPresentInfoKHR.swapchainCount = 1;
+	vkPresentInfoKHR.pSwapchains = &vkSwapchainKHR;
+	vkPresentInfoKHR.pImageIndices = &currentImageIndex;
+	vkPresentInfoKHR.waitSemaphoreCount = 1;
+	vkPresentInfoKHR.pWaitSemaphores = &vkSemaphore_renderComplete;
+
+	//Now present the queue
+	vkResult = vkQueuePresentKHR(vkQueue, &vkPresentInfoKHR);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "display() >vkQueuePresentKHR() Failed.\n");
+		return(vkResult);
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+void update(void)
+{
+	//code
+}
+
+void uninitialize(void)
+{
+	//function declarations
+	void ToggleFullScreenVoid(void);
+	
+	//code
+	if (gbFullScreen)
+	{
+		ToggleFullScreen();
+	}
+
+	if (ghwnd)
+	{
+		DestroyWindow(ghwnd);
+		ghwnd = NULL;
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+
+	//There is no need to uninitialize / destroy device queue.
+
+	//Destroy Vulkan Device
+	if (vkDevice)
+	{
+		vkDeviceWaitIdle(vkDevice);
+		//This is the first synchronization function we dealt with. This ensures,
+		//that all operations on that device are finished. Till then wait on the device.
+		fprintf(gpFile, "uninitialize() > vkDeviceWaitIdle() is done.\n");
+		fprintf(gpFile, "\n***************************************************************************************\n\n");
+	
+		//Fences
+		for (uint32_t i = 0; i < swapchainImageCount; i++)
+		{
+			vkDestroyFence(vkDevice, vkFence_array[i], NULL);
+		}
+		fprintf(gpFile, "uninitialize() > vkDestroyFence() is done.\n");
+		if (vkFence_array)
+		{
+			free(vkFence_array);
+			vkFence_array = NULL;
+			fprintf(gpFile, "uninitialize() > vkFence_array is freed.\n");
+		}
+
+		//Semaphore
+		if (vkSemaphore_renderComplete)
+		{
+			vkDestroySemaphore(vkDevice, vkSemaphore_renderComplete, NULL);
+			vkSemaphore_renderComplete = VK_NULL_HANDLE;
+			fprintf(gpFile, "uninitialize() > vkDestroySemaphore() for vkSemaphore_renderComplete is done.\n");
+		}
+		
+		if (vkSemaphore_backBuffer)
+		{
+			vkDestroySemaphore(vkDevice, vkSemaphore_backBuffer, NULL);
+			vkSemaphore_backBuffer = VK_NULL_HANDLE;
+			fprintf(gpFile, "uninitialize() > vkDestroySemaphore() for vkSemaphore_backBuffer is done.\n");
+		}
+		//Framebuffer
+		for (uint32_t i = 0; i < swapchainImageCount; i++)
+		{
+			vkDestroyFramebuffer(vkDevice, vkFramebuffer_array[i], NULL);
+		}
+		if (vkFramebuffer_array)
+		{
+			free(vkFramebuffer_array);
+			vkFramebuffer_array = NULL;
+			fprintf(gpFile, "uninitialize() > vkDestroyFramebuffer() is done.\n");
+		}
+
+		//Renderpass
+		if (vkRenderPass)
+		{
+			vkDestroyRenderPass(vkDevice, vkRenderPass, NULL);
+			vkRenderPass = VK_NULL_HANDLE;
+			fprintf(gpFile, "uninitialize() > vkDestroyRenderPass() is done.\n");
+		}
+
+		//CommandBuffers
+		for (uint32_t i = 0; i < swapchainImageCount; i++)
+		{
+			vkFreeCommandBuffers(vkDevice, vkCommandPool, 1, &vkCommandBuffer_array[i]);
+			fprintf(gpFile, "uninitialize() > vkFreeCommandBuffers() is done.\n");
+		}
+
+		if (vkCommandBuffer_array)
+		{
+			free(vkCommandBuffer_array);
+			vkCommandBuffer_array = NULL;
+			fprintf(gpFile, "uninitialize() > vkCommandBuffer_array is Freed.\n");
+		}
+
+		//Destroy Swapchain
+		if (vkSwapchainKHR)
+		{
+			vkDestroySwapchainKHR(vkDevice, vkSwapchainKHR, NULL);
+			vkSwapchainKHR = NULL;
+			fprintf(gpFile, "uninitialize() > vkDestroySwapchain() is done.\n\n");
+		}
+
+		//Destroy Image views
+		for (uint32_t i = 0; i < swapchainImageCount; i++)
+		{
+			vkDestroyImageView(vkDevice, swapchainImageView_array[i], NULL);
+			fprintf(gpFile, "uninitialize() > vkDestroyImageView() is done.\n");
+		}
+
+		if (swapchainImageView_array)
+		{
+			free(swapchainImageView_array);
+			swapchainImageView_array = NULL;
+			fprintf(gpFile, "uninitialize() > swapchainImageView_array is Freed.\n");
+		}
+
+		/*
+		//Free Swapchain Images
+		for (uint32_t i = 0; i < swapchainImageCount; i++)
+		{
+			vkDestroyImage(vkDevice, swapchainImage_array[i], NULL);
+			fprintf(gpFile, "uninitialize() > vkDestroyImage() is done.\n");
+		}
+		*/
+
+		if (swapchainImage_array)
+		{
+			free(swapchainImage_array);
+			swapchainImage_array = NULL;
+			fprintf(gpFile, "uninitialize() > swapchainImage_array is Freed.\n");
+		}
+
+		//Command Pool
+		if (vkCommandPool)
+		{
+			vkDestroyCommandPool(vkDevice, vkCommandPool, NULL);
+			vkCommandPool = NULL;
+			fprintf(gpFile, "uninitialize() > vkDestroyCommandPool() Done. vkCommandPool is Destroyed.\n");
+		}
+
+		vkDestroyDevice(vkDevice, NULL);
+		vkDevice = VK_NULL_HANDLE;
+		fprintf(gpFile, "uninitialize() > vkDestroyDevice() Succussful.\n");
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+
+
+	//Destroy Vulkan Instance
+	//No need of uninitializing or destroying the selected physical device
+
+	if (vkSurfaceKHR)
+	{
+		vkDestroySurfaceKHR(vkInstance, vkSurfaceKHR, NULL);
+		vkSurfaceKHR = VK_NULL_HANDLE;
+		fprintf(gpFile, "uninitialize() > vkDestroySurfaceKHR() Succussful.\n\n");
+	}
+
+	if (vkInstance)
+	{
+		vkDestroyInstance(vkInstance, NULL);
+		vkInstance = VK_NULL_HANDLE;
+		fprintf(gpFile, "uninitialize() > vkDestroyInstance() Succussful.\n\n");
+	}
+
+	if (gpFile)
+	{
+		fprintf(gpFile, "Uninitialize() > Program Terminated Successfully.\n");
+		fclose(gpFile);
+		gpFile = NULL;
+	}
+}
+
+// ***************************************************************************
+// ======================== VULKAN RELATED FUNCTIONS ========================
+// ***************************************************************************
+VkResult createVulkanInstance(void)
+{
+	//functions prototypes
+	VkResult fillInstanceExtensionNames(void);
+
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+
+	//Step 1: As explained before, fill and initialize required extension names and count in global variables.
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+
+	vkResult = fillInstanceExtensionNames();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createVulkanInstance() > fillInstanceExtensionNames() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createVulkanInstance() > fillInstanceExtensionNames() Successfull.\n");
+	}
+
+	//Step 2: Initialize struct VkApplicationInfo.
+	VkApplicationInfo vkApplicationInfo;
+	memset((void*)&vkApplicationInfo, 0, sizeof(VkApplicationInfo));
+	vkApplicationInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+	vkApplicationInfo.pNext = NULL;
+	vkApplicationInfo.pApplicationName = gpszAppName;
+	vkApplicationInfo.applicationVersion = 1;
+	vkApplicationInfo.pEngineName = gpszAppName;
+	vkApplicationInfo.engineVersion = 1;
+	vkApplicationInfo.apiVersion = VK_API_VERSION_1_3;
+	
+
+	//Step 3: Initialize struct VkInstanceCreateInfo, by using information from step 1 and 2
+	VkInstanceCreateInfo vkInstanceCreateInfo;
+	memset((void*)&vkInstanceCreateInfo, 0, sizeof(VkInstanceCreateInfo));
+	vkInstanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+	vkInstanceCreateInfo.pNext = NULL;
+	vkInstanceCreateInfo.pApplicationInfo = &vkApplicationInfo;
+	vkInstanceCreateInfo.enabledExtensionCount = enabledInstanceExtensionCount;
+	vkInstanceCreateInfo.ppEnabledExtensionNames = enabledInstanceExtensionNames_array;
+
+	//Step 4 :Call vkCreateInstance() to get VkInstance in a global variable, and handle error checking
+	vkResult = vkCreateInstance(&vkInstanceCreateInfo, NULL, &vkInstance); //NULL - To use by default
+	if (vkResult == VK_ERROR_INCOMPATIBLE_DRIVER)
+	{
+		fprintf(gpFile, "createVulkanInstance() > vkCreateInstance() Failed Due to Incompatible Driver(%d)\n\n", vkResult);
+		return(vkResult);
+	}
+	else if (vkResult == VK_ERROR_EXTENSION_NOT_PRESENT)
+	{
+		fprintf(gpFile, "createVulkanInstance() > vkCreateInstance() Failed Due to Required Extension Not Present(%d)\n", vkResult);
+		return(vkResult);
+	}
+	else if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createVulkanInstance() > vkCreateInstance() Failed Due to Unknown Reason(%d)\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createVulkanInstance() > vkCreateInstance() Successfull(%d)\n\n", vkResult);
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult fillInstanceExtensionNames(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+	VkExtensionProperties* vkExtensionProperties_array = NULL;
+
+	// Step 1 Find how many instance extensions are supported by the Vulkan driver of this 
+	//version and keep that count in a local variable.
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	uint32_t instanceExtensionCount = 0;
+	vkResult = vkEnumerateInstanceExtensionProperties(NULL, &instanceExtensionCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "First call to initialize() > vkEnumerateInstanceExtensionProperties() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "First call to initialize() > vkEnumerateInstanceExtensionProperties() Successfull.\n");
+	}
+
+	vkExtensionProperties_array = (VkExtensionProperties*)malloc(sizeof(VkExtensionProperties) * instanceExtensionCount);
+	//Here there should be error checking for 'malloc'
+	
+	//Step 2: Allocate and fill Struct VkExtensionProperties array corresponding to above count.
+	vkResult = vkEnumerateInstanceExtensionProperties(NULL, &instanceExtensionCount, vkExtensionProperties_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "Second call to initialize() > vkEnumerateInstanceExtensionProperties() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "Second call to initialize() > vkEnumerateInstanceExtensionProperties() Successfull.\n");
+	}
+
+	//Step 3: Fill and display a local string array of extension names, obtained from VkExtensionProperties
+	char** instanceExtensionNames_array = NULL;
+	instanceExtensionNames_array = (char**)malloc(sizeof(char*) * instanceExtensionCount);
+	//Here there should be error checking for 'malloc'
+
+	for (uint32_t i = 0; i < instanceExtensionCount; i++)
+	{
+		instanceExtensionNames_array[i] = (char*)malloc(sizeof(char) * strlen(vkExtensionProperties_array[i].extensionName) + 1);
+		memcpy(instanceExtensionNames_array[i], vkExtensionProperties_array[i].extensionName, strlen(vkExtensionProperties_array[i].extensionName) + 1);
+		fprintf(gpFile, "FillInstanceExtensionNames() : VulkanInstanceExtensionName = %s\n", instanceExtensionNames_array[i]);
+	}
+
+	//Step4: As NOT required henceforth, free the VkExtensionProperties array
+	free(vkExtensionProperties_array);
+	vkExtensionProperties_array = NULL;
+
+	//Step 5: Find whether above extension names contain our required two extensions 
+	VkBool32 vulkanSurfaceExtensionFound = VK_FALSE;
+	VkBool32 vulkanSurfaceWIN32ExtensionFound = VK_FALSE;
+	for (uint32_t i = 0; i < instanceExtensionCount; i++)
+	{
+		if (strcmp(instanceExtensionNames_array[i], VK_KHR_SURFACE_EXTENSION_NAME) == 0)
+		{
+			vulkanSurfaceExtensionFound = VK_TRUE;
+			enabledInstanceExtensionNames_array[enabledInstanceExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
+		}
+		if (strcmp(instanceExtensionNames_array[i], VK_KHR_WIN32_SURFACE_EXTENSION_NAME) == 0)
+		{
+			vulkanSurfaceWIN32ExtensionFound = VK_TRUE;
+			enabledInstanceExtensionNames_array[enabledInstanceExtensionCount++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+		}
+	}
+
+	//Step 6: As NOT required henceforth, free the local strings array
+	for (uint32_t i = 0; i < instanceExtensionCount; i++)
+	{
+		free(instanceExtensionNames_array[i]);
+	}
+	free(instanceExtensionNames_array);
+	instanceExtensionNames_array = NULL;
+
+	//Step7: Print whether our Vulkan driver supports our required Extensions names or not.
+	if (vulkanSurfaceExtensionFound == VK_FALSE)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "VK_KHR_SURFACE_EXTENSION_NAME not found.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "VK_KHR_SURFACE_EXTENSION_NAME found.\n");
+	}
+
+	if (vulkanSurfaceWIN32ExtensionFound == VK_FALSE)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "VK_KHR_WIN32_SURFACE_EXTENSION_NAME not found.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "VK_KHR_WIN32_SURFACE_EXTENSION_NAME found.\n");
+	}
+
+	//Step 8 :  Print ONLY supported Extensions names
+	for (uint32_t i = 0; i < enabledInstanceExtensionCount; i++)
+	{
+		fprintf(gpFile, "fillInstanceExtensionNames > enabledVulkanInstanceExtensionName = %s\n", enabledInstanceExtensionNames_array[i]);
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult getSupportedSurface(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	VkWin32SurfaceCreateInfoKHR vkWin32SurfaceCreateInfoKHR;
+	memset((void*)&vkWin32SurfaceCreateInfoKHR, 0, sizeof(VkWin32SurfaceCreateInfoKHR));
+	vkWin32SurfaceCreateInfoKHR.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+	vkWin32SurfaceCreateInfoKHR.pNext = NULL;
+	vkWin32SurfaceCreateInfoKHR.flags = 0;
+	vkWin32SurfaceCreateInfoKHR.hinstance = (HINSTANCE)GetWindowLongPtr(ghwnd, GWLP_HINSTANCE);
+	vkWin32SurfaceCreateInfoKHR.hwnd = ghwnd;
+
+	vkResult = vkCreateWin32SurfaceKHR(vkInstance, &vkWin32SurfaceCreateInfoKHR, NULL, &vkSurfaceKHR);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "getSupportedSurface() > vkCreateWin32SurfaceKHR() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "getSupportedSurface() > vkCreateWin32SurfaceKHR() Successfull.\n");
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+
+	return(vkResult);
+}
+
+VkResult getPhysicalDevice(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+
+	vkResult = vkEnumeratePhysicalDevices(vkInstance, &physicalDeviceCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "getPhysicalDevice() >vkEnumeratePhysicalDevices() - First call - Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else if (physicalDeviceCount == 0)
+	{
+		fprintf(gpFile, "getPhysicalDevice() >vkEnumeratePhysicalDevices() - First call - Resulted in 0 physical devices. \n");
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "getPhysicalDevice() >vkEnumeratePhysicalDevices() - First call - Successfull.\n");
+	}
+
+
+	vkPhysicalDevice_array = (VkPhysicalDevice*)malloc(sizeof(VkPhysicalDevice) * physicalDeviceCount);
+	//Here there should be error checking for malloc()
+
+	vkResult = vkEnumeratePhysicalDevices(vkInstance, &physicalDeviceCount, vkPhysicalDevice_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "getPhysicalDevice() >vkEnumeratePhysicalDevices() - Second call - Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "getPhysicalDevice() >vkEnumeratePhysicalDevices() - Second call - Successfull.\n");
+	}
+
+	//Step 5 of algorythm
+	VkBool32 bFound = VK_FALSE;
+
+	for (uint32_t i = 0; i < physicalDeviceCount; i++)
+	{
+		uint32_t qCount = UINT32_MAX;
+		vkGetPhysicalDeviceQueueFamilyProperties(vkPhysicalDevice_array[i], &qCount, NULL);
+		VkQueueFamilyProperties* vkQueueFamilyProperties_array = NULL;
+		vkQueueFamilyProperties_array = (VkQueueFamilyProperties*)malloc(sizeof(VkQueueFamilyProperties) * qCount);
+		//Here there should be error checking for malloc()
+		//Step 5 d]
+		vkGetPhysicalDeviceQueueFamilyProperties(vkPhysicalDevice_array[i], &qCount, vkQueueFamilyProperties_array);
+		VkBool32 *isQueueSurfaceSupported_array = NULL;
+		isQueueSurfaceSupported_array = (VkBool32*)malloc(sizeof(VkBool32) * qCount);
+		for (uint32_t j = 0; j < qCount; j++)
+		{
+			vkGetPhysicalDeviceSurfaceSupportKHR(vkPhysicalDevice_array[i], j, vkSurfaceKHR, &isQueueSurfaceSupported_array[j]);
+		}
+		//Step 5 g]
+		for (uint32_t j = 0; j < qCount; j++)
+		{
+			if (vkQueueFamilyProperties_array[j].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+			{
+				//..1
+				if (isQueueSurfaceSupported_array[j] == VK_TRUE)
+				{
+					vkPhysicalDevice_selected = vkPhysicalDevice_array[i];
+					graphicsQueueFamilyIndex_selected = j;
+					bFound = VK_TRUE;
+					break;
+				}
+			}
+		}
+
+		if (isQueueSurfaceSupported_array)
+		{
+			free(isQueueSurfaceSupported_array);
+			isQueueSurfaceSupported_array = NULL;
+			fprintf(gpFile, "getPhysicalDevice() > Succeeded to free() > isQueueSurfaceSupported_array \n");
+		}
+
+		if (vkQueueFamilyProperties_array)
+		{
+			free(vkQueueFamilyProperties_array);
+			vkQueueFamilyProperties_array = NULL;
+			fprintf(gpFile, "getPhysicalDevice() > Succeeded to free() > vkQueueFamilyProperties_array\n");
+		}
+
+		if (bFound == VK_TRUE)
+			break;
+	}
+	
+	if (bFound == VK_TRUE)
+	{
+		fprintf(gpFile, "getPhysicalDevice() > Succeeded to select Required PhysicalDevice with graphics enabled.\n\n");
+	}
+	else
+	{
+		if (vkPhysicalDevice_array)
+		{
+			free(vkPhysicalDevice_array);
+			vkPhysicalDevice_array = NULL;
+			fprintf(gpFile, "getPhysicalDevice() > Succeeded to free() > vkPhysicalDevice_array .\n\n");
+		}
+		fprintf(gpFile, "getPhysicalDevice() > Failed to select Required PhysicalDevice with graphics enabled.\n\n");
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		return(vkResult);
+	}
+
+
+	//Step 7 = memset the global VkPhysicalDeviceMemoryProperty structure.
+	memset((void*)&vkPhysicalDeviceMemoryProperties, 0, sizeof(VkPhysicalDeviceMemoryProperties));
+
+	//step 8 = Initialize above structure with vkGetPhysicalDeviceMemoryProperties()
+	vkGetPhysicalDeviceMemoryProperties(vkPhysicalDevice_selected, &vkPhysicalDeviceMemoryProperties);
+
+	//Step 9 = Declare a local structure variable VkPhysicalDeviceFeatures, memset it and initialize it
+	//by calling vkGetPhysicalDeviceFeatures()
+	VkPhysicalDeviceFeatures vkPhysicalDeviceFeatures;
+	memset((void*)&vkPhysicalDeviceFeatures, 0, sizeof(VkPhysicalDeviceFeatures));
+	vkGetPhysicalDeviceFeatures(vkPhysicalDevice_selected, &vkPhysicalDeviceFeatures);
+	if (vkPhysicalDeviceFeatures.tessellationShader)
+	{
+		fprintf(gpFile, "getPhysicalDevice() > vkGetPhysicalDeviceFeatures() > tessellationShader supported\n\n");
+	}
+	else
+	{
+		fprintf(gpFile, "getPhysicalDevice() > vkGetPhysicalDeviceFeatures() > tessellationShader NOT supported\n\n");
+	}
+
+	if (vkPhysicalDeviceFeatures.geometryShader)
+	{
+		fprintf(gpFile, "getPhysicalDevice() > vkGetPhysicalDeviceFeatures() > geometryShader supported\n\n");
+	}
+	else
+	{
+		fprintf(gpFile, "getPhysicalDevice() > vkGetPhysicalDeviceFeatures() > geometryShader NOT supported\n\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult printVkInfo(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	fprintf(gpFile, "\n**************************** \n Print Vulkan Info \n******************************** \n\n");
+	for(uint32_t i = 0; i < physicalDeviceCount; i++)
+	{
+		VkPhysicalDeviceProperties vkPhysicalDeviceProperties;
+		memset((void*)&vkPhysicalDeviceProperties, 0, sizeof(VkPhysicalDeviceProperties));
+		vkGetPhysicalDeviceProperties(vkPhysicalDevice_array[i], &vkPhysicalDeviceProperties);
+		uint32_t majorVersion = VK_API_VERSION_MAJOR(vkPhysicalDeviceProperties.apiVersion);
+		uint32_t minorVersion = VK_API_VERSION_MINOR(vkPhysicalDeviceProperties.apiVersion);
+		uint32_t patchVersion = VK_API_VERSION_PATCH(vkPhysicalDeviceProperties.apiVersion);
+		// APIVersion ---- Step - 
+		fprintf(gpFile, "APIVersion = %d.%d.%d\n", majorVersion, minorVersion, patchVersion);
+		fprintf(gpFile, "DeviceName = %s\n", vkPhysicalDeviceProperties.deviceName);
+		
+		// Device Type
+		switch (vkPhysicalDeviceProperties.deviceType)
+		{
+		case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+			fprintf(gpFile, "Device Type = IntegratedGPU(iGPU)\n");
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+			fprintf(gpFile, "Device Type = DiscreteGPU(dGPU)\n");
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+			fprintf(gpFile, "Device Type = VirtualGPU(vGPU)\n");
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_CPU:
+			fprintf(gpFile, "Device Type = CPU\n");
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_OTHER:
+			fprintf(gpFile, "Device Type = Other\n");
+			break;
+		default:
+			fprintf(gpFile, "Device Type = Unknown\n");
+			break;
+		}
+
+		//Vendor ID
+		fprintf(gpFile, "Vendor ID = 0x%04x\n", vkPhysicalDeviceProperties.vendorID);
+
+		//Device ID
+		fprintf(gpFile, "Device ID = 0x%04x\n", vkPhysicalDeviceProperties.deviceID);
+	}
+
+	//Free global physical device array.
+	if (vkPhysicalDevice_array)
+	{
+		free(vkPhysicalDevice_array);
+		vkPhysicalDevice_array = NULL;
+		fprintf(gpFile, "printVkInfo() > Succeeded to free() > vkPhysicalDevice_array .\n\n");
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult fillDeviceExtensionNames(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	// Step 1 Find how many instance extensions are supported by the Vulkan driver of this 
+	//version and keep that count in a local variable.
+	uint32_t deviceExtensionCount = 0;
+
+	//1: Which layer's extension you want - Name of the layer
+	//2: 
+	//3: Array of extension-property
+	vkResult = vkEnumerateDeviceExtensionProperties(vkPhysicalDevice_selected, NULL, &deviceExtensionCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "First call to initialize() > vkEnumerateDeviceExtensionProperties() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "First call to initialize() > vkEnumerateDeviceExtensionProperties() Successfull.\n");
+		fprintf(gpFile, "\n\n**** === DeviceExtensionCount = %d.\n\n", deviceExtensionCount);
+	}
+
+	VkExtensionProperties* vkExtensionProperties_array = NULL;
+	vkExtensionProperties_array = (VkExtensionProperties*)malloc(sizeof(VkExtensionProperties) * deviceExtensionCount);
+	//Here there should be error checking for 'malloc'
+
+	//Step 2: Allocate and fill Struct VkExtensionProperties array corresponding to above count.
+	vkResult = vkEnumerateDeviceExtensionProperties(vkPhysicalDevice_selected, NULL, &deviceExtensionCount, vkExtensionProperties_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "Second call to initialize() > vkEnumerateDeviceExtensionProperties() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "Second call to initialize() > vkEnumerateDeviceExtensionProperties() Successfull.\n");
+	}
+
+	//Step 3: Fill and display a local string array of extension names, obtained from VkExtensionProperties
+	char** deviceExtensionNames_array = NULL;
+	deviceExtensionNames_array = (char**)malloc(sizeof(char*) * deviceExtensionCount);
+	//Here there should be error checking for 'malloc'
+
+	for (uint32_t i = 0; i < deviceExtensionCount; i++)
+	{
+		deviceExtensionNames_array[i] = (char*)malloc(sizeof(char) * strlen(vkExtensionProperties_array[i].extensionName) + 1);
+		memcpy(deviceExtensionNames_array[i], vkExtensionProperties_array[i].extensionName, strlen(vkExtensionProperties_array[i].extensionName) + 1);
+		fprintf(gpFile, "FillDeviceExtensionNames() : VulkanDeviceExtensionName = %s\n", deviceExtensionNames_array[i]);
+	}
+
+	//Step4: As NOT required henceforth, free the VkExtensionProperties array
+	free(vkExtensionProperties_array);
+	vkExtensionProperties_array = NULL;
+
+	//Step 5: Find whether above extension names contain our required two extensions 
+	VkBool32 vulkanSwapchainExtensionFound = VK_FALSE;
+	for (uint32_t i = 0; i < deviceExtensionCount; i++)
+	{
+		if (strcmp(deviceExtensionNames_array[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0)
+		{
+			vulkanSwapchainExtensionFound = VK_TRUE;
+			enabledDeviceExtensionNames_array[enabledDeviceExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+		}
+	}
+
+	//Step 6: As NOT required henceforth, free the local strings array
+	for (uint32_t i = 0; i < deviceExtensionCount; i++)
+	{
+		free(deviceExtensionNames_array[i]);
+	}
+	free(deviceExtensionNames_array);
+	deviceExtensionNames_array = NULL;
+
+	//Step7: Print whether our Vulkan driver supports our required Extensions names or not.
+	if (vulkanSwapchainExtensionFound == VK_FALSE)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "VK_KHR_SWAPCHAIN_EXTENSION_NAME not found.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "VK_KHR_SWAPCHAIN_EXTENSION_NAME found.\n");
+	}
+
+	//Step 8 :  Print ONLY supported Extensions names
+	for (uint32_t i = 0; i < enabledDeviceExtensionCount; i++)
+	{
+		fprintf(gpFile, "fillDeviceExtensionNames > enabledVulkanDeviceExtensionName = %s\n\n", enabledDeviceExtensionNames_array[i]);
+	}
+	return(vkResult);
+}
+
+VkResult createVulkanDevice(void)
+{
+	//Functions declarations
+	VkResult fillDeviceExtensionNames(void);
+
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//----------- Fill Device Extension
+	vkResult = fillDeviceExtensionNames();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createVulkanDevice() > fillDeviceExtensionNames() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createVulkanDevice() > fillDeviceExtensionNames() Successfull.\n");
+	}
+
+	//Newly added code ****************************** {
+	float queuePriorities[1];
+	queuePriorities[0] = 0.0f;
+
+	VkDeviceQueueCreateInfo vkDeviceQueueCreateInfo;
+	memset((void*)&vkDeviceQueueCreateInfo, 0, sizeof(VkDeviceQueueCreateInfo));
+
+	vkDeviceQueueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+	vkDeviceQueueCreateInfo.pNext = NULL;
+	vkDeviceQueueCreateInfo.flags = 0;
+	vkDeviceQueueCreateInfo.queueFamilyIndex = graphicsQueueFamilyIndex_selected;
+	vkDeviceQueueCreateInfo.queueCount = 1;
+	vkDeviceQueueCreateInfo.pQueuePriorities = queuePriorities;
+
+	//Newly added code ****************************** }
+	
+	// Initialize VkDeviceCreateInfo structure
+
+	VkDeviceCreateInfo vkDeviceCreateInfo;
+	memset((void*)&vkDeviceCreateInfo, 0, sizeof(VkDeviceCreateInfo));
+
+	vkDeviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+	vkDeviceCreateInfo.pNext = NULL;
+	vkDeviceCreateInfo.flags = 0;
+	vkDeviceCreateInfo.enabledExtensionCount = enabledDeviceExtensionCount;
+	vkDeviceCreateInfo.ppEnabledExtensionNames = enabledDeviceExtensionNames_array;
+	vkDeviceCreateInfo.enabledLayerCount = 0;
+	vkDeviceCreateInfo.ppEnabledLayerNames = NULL;
+	vkDeviceCreateInfo.pEnabledFeatures = NULL;
+	vkDeviceCreateInfo.queueCreateInfoCount = 1;
+	vkDeviceCreateInfo.pQueueCreateInfos = &vkDeviceQueueCreateInfo;
+
+	vkResult = vkCreateDevice(vkPhysicalDevice_selected, &vkDeviceCreateInfo, NULL, &vkDevice);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createVulkanDevice() > vkCreateDevice() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createVulkanDevice() > vkCreateDevice() Successfull.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+void getDeviceQueue(void)
+{
+	//Variables
+
+	//Functions Prototypes
+
+	//Code
+	vkGetDeviceQueue(vkDevice, graphicsQueueFamilyIndex_selected, 0, &vkQueue);
+	if (vkQueue == VK_NULL_HANDLE)
+	{
+		fprintf(gpFile, "getDeviceQueue() > vkGetDeviceQueue() gave NULL.\n");
+	}
+	else
+	{
+		fprintf(gpFile, "getDeviceQueue() > vkGetDeviceQueue()  Successfull.\n");
+	}
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+}
+
+VkResult getPhysicalDeviceSurfaceFormatAndColorSpace(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//Get the count of supported color formats
+	uint32_t formatCount = 0;
+	vkResult = vkGetPhysicalDeviceSurfaceFormatsKHR(vkPhysicalDevice_selected, vkSurfaceKHR, &formatCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "First call to getPhysicalDeviceSurfaceFormatAndColorSpace() > vkGetPhysicalDeviceSurfaceFormatsKHR() Failed.\n");
+		return(vkResult);
+	}
+	else if(vkResult == 0)
+	{
+		fprintf(gpFile, "First call to getPhysicalDeviceSurfaceFormatAndColorSpace() > vkGetPhysicalDeviceSurfaceFormatsKHR() is 0.\n");
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+	}
+	else
+	{
+		fprintf(gpFile, "First call to getPhysicalDeviceSurfaceFormatAndColorSpace() > vkGetPhysicalDeviceSurfaceFormatsKHR() Successfull.\n");
+	}
+
+	//Declare and allocate VkSurfaceFormatKHR array
+	VkSurfaceFormatKHR* vkSurfaceFormatKHR_array = (VkSurfaceFormatKHR*)malloc(formatCount * sizeof(VkSurfaceFormatKHR*));
+
+	//Filling the array
+	vkResult = vkGetPhysicalDeviceSurfaceFormatsKHR(vkPhysicalDevice_selected, vkSurfaceKHR, &formatCount, vkSurfaceFormatKHR_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "Second call to getPhysicalDeviceSurfaceFormatAndColorSpace() > vkGetPhysicalDeviceSurfaceFormatsKHR() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "Second call to getPhysicalDeviceSurfaceFormatAndColorSpace() > vkGetPhysicalDeviceSurfaceFormatsKHR() Successfull.\n");
+	}
+
+	//decide the surface color format, and color space. First Color Format
+	if (formatCount == 1 && vkSurfaceFormatKHR_array[0].format == VK_FORMAT_UNDEFINED)
+	{
+		vkFormat_color = VK_FORMAT_B8G8R8A8_UNORM;
+	}
+	else
+	{
+		vkFormat_color = vkSurfaceFormatKHR_array[0].format;
+	}
+
+	//decide the surface Color space 
+	vkColorSpaceKHR = vkSurfaceFormatKHR_array[0].colorSpace;
+
+	if (vkSurfaceFormatKHR_array)
+	{
+		free(vkSurfaceFormatKHR_array);
+		vkSurfaceFormatKHR_array = NULL;
+		fprintf(gpFile, "vkSurfaceFormatKHR_array is Freed.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult getPhysicalDevicePresentMode(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	uint32_t presentModesCount = 0;
+	// retrieve the count of supported PresentationModes.
+	vkResult = vkGetPhysicalDeviceSurfacePresentModesKHR(vkPhysicalDevice_selected, vkSurfaceKHR, &presentModesCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "First call to getPhysicalDevicePresentMode() > vkGetPhysicalDeviceSurfacePresentModesKHR() Failed.\n");
+		return(vkResult);
+	}
+	else if (presentModesCount == 0)
+	{
+		fprintf(gpFile, "First call to getPhysicalDevicePresentMode() > vkGetPhysicalDeviceSurfacePresentModesKHR() is 0.\n");
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+	}
+	else
+	{
+		fprintf(gpFile, "First call to getPhysicalDevicePresentMode() > vkGetPhysicalDeviceSurfacePresentModesKHR() Successfull.\n");
+	}
+	
+	//Declare and allocate VkSurfaceFormatKHR array
+	VkPresentModeKHR* vkPresentModeKHR_array = (VkPresentModeKHR*)malloc(presentModesCount * sizeof(VkPresentModeKHR*));
+
+	//Filling the array
+	vkResult = vkGetPhysicalDeviceSurfacePresentModesKHR(vkPhysicalDevice_selected, vkSurfaceKHR, &presentModesCount, vkPresentModeKHR_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "Second call to getPhysicalDevicePresentMode() > vkGetPhysicalDeviceSurfacePresentModesKHR() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "Second call to getPhysicalDevicePresentMode() > vkGetPhysicalDeviceSurfacePresentModesKHR() Successfull.\n");
+	}
+
+	//Decide presentation mode
+	for (uint32_t i = 0; i < presentModesCount; i++)
+	{
+		if (vkPresentModeKHR_array[i] == VK_PRESENT_MODE_MAILBOX_KHR)
+		{
+			vkPresentModeKHR = VK_PRESENT_MODE_MAILBOX_KHR;
+			break;
+		}
+	}
+
+	if (vkPresentModeKHR != VK_PRESENT_MODE_MAILBOX_KHR)
+	{
+		vkPresentModeKHR = VK_PRESENT_MODE_FIFO_KHR;
+		fprintf(gpFile, "Obtained FIFO Present Mode.\n");
+	}
+	else
+	{
+		fprintf(gpFile, "Obtained Mailbox Present Mode.\n");
+	}
+
+	if (vkPresentModeKHR_array)
+	{
+		free(vkPresentModeKHR_array);
+		vkPresentModeKHR_array = NULL;
+		fprintf(gpFile, "vkPresentModeKHR_array is Freed.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createSwapchain(VkBool32 vsync)//vsync = vertical sync
+{
+	//Functions prototypes
+	VkResult getPhysicalDeviceSurfaceFormatAndColorSpace(void);
+	VkResult getPhysicalDevicePresentMode(void);
+
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//----------- ColorFormat and Color space - 01
+	vkResult = getPhysicalDeviceSurfaceFormatAndColorSpace();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createSwapchain() > getPhysicalDeviceSurfaceFormatAndColorSpace() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createSwapchain() > getPhysicalDeviceSurfaceFormatAndColorSpace() Successfull.\n");
+	}
+
+	// - 02 Get physical device surface capabilities by using Vulkan API vkGetPhysicalDeviceSurfaceCapabilitiesKHR(), 
+	// and accordingly, initialize, VkSurfaceCapabilitiesKHR structure.
+	VkSurfaceCapabilitiesKHR vkSurfaceCapabilitiesKHR;
+	memset((void*)&vkSurfaceCapabilitiesKHR, 0, sizeof(VkSurfaceCapabilitiesKHR));
+	vkResult = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vkPhysicalDevice_selected, vkSurfaceKHR, &vkSurfaceCapabilitiesKHR);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createSwapchain() > vkGetPhysicalDeviceSurfaceCapabilitiesKHR() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createSwapchain() > vkGetPhysicalDeviceSurfaceCapabilitiesKHR() Successfull.\n");
+	}
+
+	// - 03 -By using minImageCount and maxImageCount members of above structure, decide desired image count of swapchain.
+	uint32_t testingNumberOfSwapchainImages = vkSurfaceCapabilitiesKHR.minImageCount + 1;
+	uint32_t desiredNumberOfSwapchainImages = 0;
+	if (vkSurfaceCapabilitiesKHR.maxImageCount > 0 && vkSurfaceCapabilitiesKHR.maxImageCount < testingNumberOfSwapchainImages)
+	{
+		desiredNumberOfSwapchainImages = vkSurfaceCapabilitiesKHR.maxImageCount;
+	}
+	else
+	{
+		desiredNumberOfSwapchainImages = vkSurfaceCapabilitiesKHR.minImageCount;
+	}
+
+	//04. decide imageWidth, and imageHeight of swapchain.
+	memset((void*)&vkExtent2D_swapchain, 0, sizeof(VkExtent2D));
+	if (vkSurfaceCapabilitiesKHR.currentExtent.width != UINT32_MAX)
+	{
+		vkExtent2D_swapchain.width = vkSurfaceCapabilitiesKHR.currentExtent.width;
+		vkExtent2D_swapchain.height = vkSurfaceCapabilitiesKHR.currentExtent.height;
+		fprintf(gpFile, "createSwapchain() - in if() :Swapchain image width x height = %d x %d \n", 
+			vkExtent2D_swapchain.width, vkExtent2D_swapchain.height);
+	}
+	else
+	{
+		//if surface size is already defined, then swapchain image size MUST match with it.
+		VkExtent2D vkExtent2D;
+		memset((void*)&vkExtent2D, 0, sizeof(VkExtent2D));
+		vkExtent2D.width = (uint32_t)winWidth;
+		vkExtent2D.height = (uint32_t)winHeight;
+		vkExtent2D_swapchain.width = max(vkSurfaceCapabilitiesKHR.minImageExtent.width,
+			min(vkSurfaceCapabilitiesKHR.maxImageExtent.width, vkExtent2D.width));
+		vkExtent2D_swapchain.height = max(vkSurfaceCapabilitiesKHR.minImageExtent.height,
+			min(vkSurfaceCapabilitiesKHR.maxImageExtent.height, vkExtent2D.height));
+		fprintf(gpFile, "createSwapchain() - in else() :Swapchain image width x height = %d x %d \n",
+			vkExtent2D_swapchain.width, vkExtent2D_swapchain.height);
+	}
+		
+	// - 05-Set swapchain image usage flags.
+	VkImageUsageFlags vkImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+
+	// - 06-we can decide whether to preTransform or not the swapchain images.Pretransform also includes flipping of images
+	VkSurfaceTransformFlagBitsKHR vkSurfaceTransformFlagBitsKHR;
+	if (vkSurfaceCapabilitiesKHR.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+	{
+		vkSurfaceTransformFlagBitsKHR = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+	}
+	else
+	{
+		vkSurfaceTransformFlagBitsKHR = vkSurfaceCapabilitiesKHR.currentTransform;
+	}
+
+	// 07- PresentationMode - Get presentation mode for swapchain images
+	vkResult = getPhysicalDevicePresentMode();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createSwapchain() > getPhysicalDevicePresentMode() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createSwapchain() > getPhysicalDevicePresentMode() Successfull.\n");
+	}
+
+	// 08 - According to above data, declare, memset and initialize VkSwapchainCreateInfo structure
+	VkSwapchainCreateInfoKHR vkSwapchainCreateInfoKHR;
+	memset((void*)&vkSwapchainCreateInfoKHR, 0, sizeof(VkSwapchainCreateInfoKHR));
+
+	vkSwapchainCreateInfoKHR.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+	vkSwapchainCreateInfoKHR.pNext = NULL;
+	vkSwapchainCreateInfoKHR.flags = 0;
+	vkSwapchainCreateInfoKHR.surface = vkSurfaceKHR;
+	vkSwapchainCreateInfoKHR.minImageCount = desiredNumberOfSwapchainImages;
+	vkSwapchainCreateInfoKHR.imageFormat = vkFormat_color;
+	vkSwapchainCreateInfoKHR.imageColorSpace = vkColorSpaceKHR;
+	vkSwapchainCreateInfoKHR.imageExtent.width = vkExtent2D_swapchain.width;
+	vkSwapchainCreateInfoKHR.imageExtent.height = vkExtent2D_swapchain.height;
+	vkSwapchainCreateInfoKHR.imageUsage = vkImageUsageFlags;
+	vkSwapchainCreateInfoKHR.preTransform = vkSurfaceTransformFlagBitsKHR;
+	vkSwapchainCreateInfoKHR.imageArrayLayers = 1;//How many layers?This is the array of layers.
+	vkSwapchainCreateInfoKHR.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;//images are to be or not shared across queues.
+	vkSwapchainCreateInfoKHR.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	vkSwapchainCreateInfoKHR.presentMode = vkPresentModeKHR;
+	vkSwapchainCreateInfoKHR.clipped = VK_TRUE;
+
+	vkResult = vkCreateSwapchainKHR(vkDevice, &vkSwapchainCreateInfoKHR, NULL, &vkSwapchainKHR);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createSwapchain() > vkCreateSwapchainKHR() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createSwapchain() > vkCreateSwapchainKHR() Successfull.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createImagesAndImageViews(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//01 - Get SwapchainImage count in a global variable, using vkGetSwapchainImagesKHR() API.
+	vkResult = vkGetSwapchainImagesKHR(vkDevice, vkSwapchainKHR, &swapchainImageCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "First call to createImagesAndImageViews() > vkGetSwapchainImagesKHR() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else if (swapchainImageCount == 0)
+	{
+		fprintf(gpFile, "First call to createImagesAndImageViews() > vkGetSwapchainImagesKHR()  is 0.\n");
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+	}
+	else
+	{
+		fprintf(gpFile, "First call to createImagesAndImageViews() > vkGetSwapchainImagesKHR()  Successfull.\n");
+		fprintf(gpFile, "vkGetSwapchainImagesKHR()  Gives image count  =  %d\n", swapchainImageCount);
+	}
+
+	//02. Declare a global VkImage type array and allocate it to the size of SwapchainImageCount using malloc().
+	swapchainImage_array = (VkImage*)malloc(sizeof(VkImage) * swapchainImageCount);
+
+	//03. Now call the same function again from step 01, and fill this array.
+	vkResult = vkGetSwapchainImagesKHR(vkDevice, vkSwapchainKHR, &swapchainImageCount, swapchainImage_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "Second call to createImagesAndImageViews() > vkGetSwapchainImagesKHR() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "Second call to createImagesAndImageViews() > vkGetSwapchainImagesKHR()  Successfull.\n");
+		fprintf(gpFile, "vkGetSwapchainImagesKHR()  Gives image count  =  %d\n", swapchainImageCount);
+	}
+
+	//04. Declare another global array, of type VkImageView, and allocate it to the size of SwapchainImage Count.
+	swapchainImageView_array = (VkImageView*)malloc(sizeof(VkImageView*) * swapchainImageCount);
+
+	//05. Declare and initialize VkImageViewCreateInfo struct, except its ".image" member for now.
+	VkImageViewCreateInfo vkImageViewCreateInfo;
+	memset((void*)&vkImageViewCreateInfo, 0, sizeof(VkImageViewCreateInfo));
+	vkImageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	vkImageViewCreateInfo.pNext = NULL;
+	vkImageViewCreateInfo.flags = 0;
+	vkImageViewCreateInfo.format = vkFormat_color;
+	vkImageViewCreateInfo.components.r = VK_COMPONENT_SWIZZLE_R;
+	vkImageViewCreateInfo.components.g = VK_COMPONENT_SWIZZLE_G;
+	vkImageViewCreateInfo.components.b = VK_COMPONENT_SWIZZLE_B;
+	vkImageViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_A;
+	vkImageViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	vkImageViewCreateInfo.subresourceRange.baseMipLevel = 0;
+	vkImageViewCreateInfo.subresourceRange.levelCount = 1;
+	vkImageViewCreateInfo.subresourceRange.baseArrayLayer = 0;
+	vkImageViewCreateInfo.subresourceRange.layerCount = 1;
+	vkImageViewCreateInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+
+	//06. Now, start a loop for Swapchain image count, and inside this loop, initialize above ".image" member to
+	//the SwapchainImage Array Index we obtained earlier, and then call vkCreateImageView() API, to fill
+	//above ImageView array.
+	for (uint32_t i = 0; i < swapchainImageCount; i++)
+	{
+		vkImageViewCreateInfo.image = swapchainImage_array[i];
+		vkResult = vkCreateImageView(vkDevice, &vkImageViewCreateInfo, NULL, &swapchainImageView_array[i]);
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "createImagesAndImageViews() > vkCreateImageView() Failed for iteration %d. (%d)\n", i, vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "createImagesAndImageViews() > vkCreateImageView()  Successfull  for iteration %d.\n", i);
+		}
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createCommandPool(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//01. Declare and initialize VkCommandPoolCreateInfo structure.
+	VkCommandPoolCreateInfo vkCommandPoolCreateInfo;
+	memset((void*)&vkCommandPoolCreateInfo, 0, sizeof(VkCommandPoolCreateInfo));
+	vkCommandPoolCreateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+	vkCommandPoolCreateInfo.pNext = NULL;
+	vkCommandPoolCreateInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+	vkCommandPoolCreateInfo.queueFamilyIndex = graphicsQueueFamilyIndex_selected;
+	
+	//02. Call vkCreateCommandPool() API to create the command pool.
+	vkResult = vkCreateCommandPool(vkDevice, &vkCommandPoolCreateInfo, NULL, &vkCommandPool);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createCommandPool() >vkCreateCommandPool() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createCommandPool() >vkCreateCommandPool() Successfull.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createCommandBuffers(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//01. Declare and initialize struct VkCommandBufferAllocateInfo. The number of command buffers are conventionally equal 
+	// to the number of swapchain images.
+	VkCommandBufferAllocateInfo vkCommandBufferAllocateInfo;
+	memset((void*)&vkCommandBufferAllocateInfo, 0, sizeof(VkCommandBufferAllocateInfo));
+	vkCommandBufferAllocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+	vkCommandBufferAllocateInfo.pNext = NULL;
+	vkCommandBufferAllocateInfo.commandPool = vkCommandPool;
+	vkCommandBufferAllocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	vkCommandBufferAllocateInfo.commandBufferCount = 1;
+
+	//02. Declare a command buffer array globally and allocate it to the size of swapchainImageCount.
+	vkCommandBuffer_array = (VkCommandBuffer*)malloc(sizeof(VkCommandBuffer) * swapchainImageCount);
+
+	//03. In a loop, which is equal to swapchainImageCount, allocate each command buffer in	above array, by using 
+	// vkAllocateCommandBuffers()API.Remember, at the time of allocation all buffers are going to be empty, later we 
+	// will record graphics or compute commands in them.
+	for (uint32_t i = 0; i < swapchainImageCount; i++)
+	{
+		vkResult = vkAllocateCommandBuffers(vkDevice, &vkCommandBufferAllocateInfo, &vkCommandBuffer_array[i]);
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "createCommandBuffers() > vkAllocateCommandBuffers() Failed for iteration %d. (%d)\n", i, vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "createCommandBuffers() > vkAllocateCommandBuffers() Successfull  for iteration %d.\n", i);
+		}
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createRenderPass(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//01. Declare and initialize VkAttachmentDescription structure array.No. of elements in the array
+	//depend on attachments.Although we have only one attachment, i.e.color, we will consider as array.
+	VkAttachmentDescription vkAttachmentDescription_array[1];
+	memset((void*)vkAttachmentDescription_array, 0, sizeof(VkAttachmentDescription) * _ARRAYSIZE(vkAttachmentDescription_array));
+
+	vkAttachmentDescription_array[0].flags = 0;
+	vkAttachmentDescription_array[0].format = vkFormat_color;
+	vkAttachmentDescription_array[0].samples = VK_SAMPLE_COUNT_1_BIT;
+	vkAttachmentDescription_array[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	vkAttachmentDescription_array[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	vkAttachmentDescription_array[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;//For both, depth and stensil.
+	vkAttachmentDescription_array[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	vkAttachmentDescription_array[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;//Nothing specific for now.
+	vkAttachmentDescription_array[0].finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+			
+	//02. Declare and initialize VkAttachmentReference structure which will have information about the 
+	//attachment we described above.
+	VkAttachmentReference vkAttachmentReference;
+	memset((void*)&vkAttachmentReference, 0, sizeof(VkAttachmentReference));
+
+	vkAttachmentReference.attachment = 0;//0'th index in above array, i.e. color attachment
+	vkAttachmentReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+	//03. Declare and initialize VkSubpassDescription structure and keep reference about above
+	//VkAttachmentReference structure.
+	VkSubpassDescription vkSubpassDescription;
+	memset((void*)&vkSubpassDescription, 0, sizeof(VkSubpassDescription));
+
+	vkSubpassDescription.flags = 0;
+	vkSubpassDescription.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	vkSubpassDescription.inputAttachmentCount = 0;
+	vkSubpassDescription.pInputAttachments = NULL;
+	vkSubpassDescription.colorAttachmentCount = _ARRAYSIZE(vkAttachmentDescription_array);
+	vkSubpassDescription.pColorAttachments = &vkAttachmentReference;
+	vkSubpassDescription.pResolveAttachments = NULL;
+	vkSubpassDescription.pDepthStencilAttachment = NULL;
+	vkSubpassDescription.preserveAttachmentCount = 0;
+	vkSubpassDescription.pPreserveAttachments = NULL;
+
+	//04. Declare and initialize VkRenderPassCreateInfo structure and refer above VkAttachmentDescription
+	//and VkSubpassDescription into it.
+	VkRenderPassCreateInfo vkRenderPassCreateInfo;
+	memset((void*)&vkRenderPassCreateInfo, 0, sizeof(VkRenderPassCreateInfo));
+	vkRenderPassCreateInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+	vkRenderPassCreateInfo.pNext = NULL;
+	vkRenderPassCreateInfo.flags = 0;
+	vkRenderPassCreateInfo.attachmentCount = _ARRAYSIZE(vkAttachmentDescription_array);
+	vkRenderPassCreateInfo.pAttachments = vkAttachmentDescription_array;
+	vkRenderPassCreateInfo.subpassCount = 1;
+	vkRenderPassCreateInfo.pSubpasses = &vkSubpassDescription;
+	vkRenderPassCreateInfo.dependencyCount = 0;
+	vkRenderPassCreateInfo.pDependencies = NULL;
+
+	//05. Now call vkCreateRenderPass() to create the actual renderpass.
+	vkResult = vkCreateRenderPass(vkDevice, &vkRenderPassCreateInfo, NULL, &vkRenderPass);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createRenderPass() >vkCreateRenderPass() Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createRenderPass() >vkCreateRenderPass() Successfull.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createFramebuffers(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//01. Declare an array of VkImageViewType equal to the number of attachments
+	VkImageView vkImageView_attachments_array[1];
+	memset((void*)vkImageView_attachments_array, 0, sizeof(VkImageView) * _ARRAYSIZE(vkImageView_attachments_array));
+
+	//	02. Declare and initialize VkFramebufferCreateInfo structure
+	VkFramebufferCreateInfo vkFramebufferCreateInfo;
+	memset((void*)&vkFramebufferCreateInfo, 0, sizeof(VkFramebufferCreateInfo));
+	vkFramebufferCreateInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+	vkFramebufferCreateInfo.pNext = NULL;
+	vkFramebufferCreateInfo.flags = 0;
+	vkFramebufferCreateInfo.renderPass = vkRenderPass;
+	vkFramebufferCreateInfo.attachmentCount = _ARRAYSIZE(vkImageView_attachments_array);
+	vkFramebufferCreateInfo.pAttachments = vkImageView_attachments_array;
+	vkFramebufferCreateInfo.width = vkExtent2D_swapchain.width;
+	vkFramebufferCreateInfo.height = vkExtent2D_swapchain.height;
+	vkFramebufferCreateInfo.layers = 1;
+
+	//	03. Allocate the Framebuffer array, by malloc equal to the sizeof swapchain image count.
+	vkFramebuffer_array = (VkFramebuffer*)malloc(sizeof(VkFramebuffer) * swapchainImageCount);
+
+	//	04. Start loop for swapchain image count, and call vkCreateFramebuffer() API to create framebuffers.
+	for (uint32_t i = 0; i < swapchainImageCount; i++)
+	{
+		vkImageView_attachments_array[0] = swapchainImageView_array[i];
+	
+		vkResult = vkCreateFramebuffer(vkDevice, &vkFramebufferCreateInfo, NULL, &vkFramebuffer_array[i]);
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "createFramebuffers() >vkCreateFramebuffer() Failed. %d\n", vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "createFramebuffers() >vkCreateFramebuffer() Successfull.\n");
+		}
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createSemaphores(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//	02. In CreateSempaphore user defined function, declare, memset, and initialize VkSemaphoreCreateInfo structure.
+	VkSemaphoreCreateInfo vkSemaphoreCreateInfo;
+	memset((void*)&vkSemaphoreCreateInfo, 0, sizeof(VkSemaphoreCreateInfo));
+
+	vkSemaphoreCreateInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+	vkSemaphoreCreateInfo.pNext = NULL;
+	vkSemaphoreCreateInfo.flags = 0;//MUST BE 0
+
+	//	03. Now Call vkCreateSemaphore() API two times, to create our two semaphore objects.
+	vkResult = vkCreateSemaphore(vkDevice, &vkSemaphoreCreateInfo, NULL, &vkSemaphore_backBuffer);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createSemaphore() >vkCreateSemaphore() for vkSemaphore_backBuffer Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createSemaphore() >vkCreateSemaphore() for vkSemaphore_backBuffer  Successfull.\n");
+	}
+
+	vkResult = vkCreateSemaphore(vkDevice, &vkSemaphoreCreateInfo, NULL, &vkSemaphore_renderComplete);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "createSemaphore() >vkCreateSemaphore() for vkSemaphore_renderComplete Failed. %d\n", vkResult);
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "createSemaphore() >vkCreateSemaphore() for vkSemaphore_renderComplete  Successfull.\n");
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult createFences(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//	04. In CreateFences user defined function(UDF), declare, memset, and initialize VkFenceCreateInfo structure.
+	VkFenceCreateInfo vkFenceCreateInfo;
+	memset((void*)&vkFenceCreateInfo, 0, sizeof(VkFenceCreateInfo));
+
+	vkFenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	vkFenceCreateInfo.pNext = NULL;
+	vkFenceCreateInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+
+	//	05. In this UDF allocate our global fence array, to the size of swapchainImageCount using malloc.
+	vkFence_array = (VkFence*)malloc(sizeof(VkFence) * swapchainImageCount);
+
+	//	06. Now in a loop, call vkCreateFence() API, to initialize our global fences array.
+	for (uint32_t i = 0; i < swapchainImageCount; i++)
+	{
+		vkResult = vkCreateFence(vkDevice, &vkFenceCreateInfo, NULL, &vkFence_array[i]);
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "createFences() >vkCreateFence() for %d Failed. %d\n", i, vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "createFences() >vkCreateFence() for %d Successfull.\n", i);
+		}
+	}
+
+		fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}
+
+VkResult buildCommandBuffers(void)
+{
+	//Variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	//Loop per swapchainImageCount
+	for (uint32_t i = 0; i < swapchainImageCount; i++)
+	{
+		//Reset Command Buffers
+		vkResult = vkResetCommandBuffer(vkCommandBuffer_array[i], 0); // 0 = Do not release the resources created by these command buffers.
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "buildCommandBuffers() >vkResetCommandBuffer() for %d Failed. %d\n", i, vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "buildCommandBuffers() >vkResetCommandBuffer() for %d Successfull.\n", i);
+		}
+
+		VkCommandBufferBeginInfo vkCommandBufferBeginInfo;
+		memset((void*)&vkCommandBufferBeginInfo, 0, sizeof(VkCommandBufferBeginInfo));
+		vkCommandBufferBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+		vkCommandBufferBeginInfo.pNext = NULL;
+		vkCommandBufferBeginInfo.flags = 0;
+		//This 0 indicates, we will use only "Primary command buffers", and we are not going to use it simultaneously between multiple threads.
+
+		vkResult = vkBeginCommandBuffer(vkCommandBuffer_array[i], &vkCommandBufferBeginInfo);
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "buildCommandBuffers() >vkBeginCommandBuffer() for %d Failed. %d\n", i, vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "buildCommandBuffers() >vkBeginCommandBuffer() for %d Successfull.\n", i);
+		}
+
+		//Set clear values
+		VkClearValue vkClearValue_array[1];
+		memset((void*)vkClearValue_array, 0, sizeof(VkClearValue) * _ARRAYSIZE(vkClearValue_array));
+		vkClearValue_array[0].color = vkClearColorValue;
+
+		VkRenderPassBeginInfo vkRenderPassBeginInfo;
+		memset((void*)&vkRenderPassBeginInfo, 0, sizeof(VkRenderPassBeginInfo));
+		vkRenderPassBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+		vkRenderPassBeginInfo.pNext = NULL;
+		vkRenderPassBeginInfo.renderPass = vkRenderPass;
+		vkRenderPassBeginInfo.renderArea.offset.x = 0;
+		vkRenderPassBeginInfo.renderArea.offset.y = 0;
+		vkRenderPassBeginInfo.renderArea.extent.width = vkExtent2D_swapchain.width;
+		vkRenderPassBeginInfo.renderArea.extent.height = vkExtent2D_swapchain.height;
+		vkRenderPassBeginInfo.clearValueCount = _ARRAYSIZE(vkClearValue_array);
+		vkRenderPassBeginInfo.pClearValues = vkClearValue_array;
+		vkRenderPassBeginInfo.framebuffer = vkFramebuffer_array[i];
+
+		//Begin the renderpass
+		vkCmdBeginRenderPass(vkCommandBuffer_array[i], &vkRenderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+
+		//Here we should call Vulkan Drawing Functions.
+
+		//End Renderpass
+		vkCmdEndRenderPass(vkCommandBuffer_array[i]);
+
+		//End Command Buffer recording
+		vkResult = vkEndCommandBuffer(vkCommandBuffer_array[i]);
+		if (vkResult != VK_SUCCESS)
+		{
+			fprintf(gpFile, "buildCommandBuffers() >vkEndCommandBuffer() for %d Failed. %d\n", i, vkResult);
+			return(vkResult);
+		}
+		else
+		{
+			fprintf(gpFile, "buildCommandBuffers() >vkEndCommandBuffer() for %d Successfull.\n", i);
+		}
+	}
+
+	fprintf(gpFile, "\n\n***************************************************************************************\n\n");
+	return(vkResult);
+}

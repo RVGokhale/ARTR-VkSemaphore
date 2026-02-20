@@ -1,0 +1,2 @@
+#include "VK.h" // name of the header file you created 
+MYICON ICON Smiley.ico // name of the .ico file

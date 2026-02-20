@@ -1,0 +1,454 @@
+//Header files
+#include<windows.h> 
+#include<stdio.h> //for file input output (fileI/O) functions
+#include<stdlib.h>//for exit()
+
+//Vulkan-related header files
+#define VK_USE_PLATFORM_WIN32_KHR
+
+#include<vulkan/vulkan.h>
+#include "VK.h" //created by me
+
+//Vulkan-related libraries
+#pragma comment(lib,  "vulkan-1.lib")
+
+#define WIN_WIDTH 500
+#define WIN_HEIGHT 500
+
+
+//Global Function Declarations
+LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+
+//Global Variable declarations
+HWND ghwnd = NULL;//g = global
+BOOL gbActiveWindow = FALSE;
+BOOL gbFullScreen = FALSE;
+BOOL gbEscapeKeyIsPressed = FALSE;
+
+DWORD dwStyle;
+WINDOWPLACEMENT wpPrev;
+
+char gszLogFileName[] = "Log.txt";
+FILE *gpFile = NULL;
+
+const char* gpszAppName = "ARTR";
+
+//==============================Vulkan-related Global variables
+//---Instance-Extension Related variables
+uint32_t enabledInstanceExtensionCount = 0;
+const char* enabledInstanceExtensionNames_array[2];//VK_KHR_SURFACE_EXTENSION_NAME, and VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+
+
+//Entry-Point Function
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLine, int iCmdShow)
+{
+	//functions prototypes
+	VkResult initialize(void);
+	void display(void);
+	void update(void);
+	void uninitialize(void);
+
+	//variable declarations
+	WNDCLASSEX wndclass; 
+	HWND hwnd;
+	MSG msg;
+	TCHAR szAppName[255];
+	BOOL bDone = FALSE;
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	gpFile = fopen(gszLogFileName, "w");
+	if(gpFile == NULL)
+	{
+		MessageBox(NULL, TEXT("WinMain() Failed To Create Log File. Exitting !!!"), TEXT("Error"), MB_OK);
+		exit(0);
+	}
+	else
+	{
+		fprintf(gpFile, "WinMain() Started Successfully.\n");
+	}
+
+	//code
+	wsprintf(szAppName, TEXT("%s"), gpszAppName);
+
+	//Initialization of WNDCLASSEX structure
+	wndclass.cbSize = sizeof(WNDCLASSEX);
+	wndclass.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+	wndclass.cbClsExtra = 0; 
+	wndclass.cbWndExtra = 0; 
+	wndclass.lpfnWndProc = WndProc; 
+	wndclass.hInstance = hInstance;
+	wndclass.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+	wndclass.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(MYICON));//the integer given to be converted into resource
+	wndclass.hCursor = LoadCursor(NULL, IDC_ARROW);  
+	wndclass.lpszClassName = szAppName;
+	wndclass.lpszMenuName = NULL;
+	wndclass.hIconSm = LoadIcon(hInstance, MAKEINTRESOURCE(MYICON));//the integer given to be converted into resource
+
+	//Registering above WNDCLASSEX
+	RegisterClassEx(&wndclass);
+
+	//Create Window
+	int screenWidth = GetSystemMetrics(SM_CXSCREEN);
+	int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+
+	hwnd  = CreateWindowEx(WS_EX_APPWINDOW,
+		szAppName,
+	    TEXT("Rama-Vulkan"), 
+		WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VISIBLE,
+		screenWidth / 2 - WIN_WIDTH /2,
+		screenHeight / 2 - WIN_HEIGHT / 2,
+		WIN_WIDTH, 
+		WIN_HEIGHT, 
+		NULL, 
+		NULL, 
+		hInstance,
+		NULL); 
+
+	ghwnd = hwnd;
+
+	//Vulkan initialization
+	vkResult = initialize();
+	if(vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "WinMain() > initialize() Failed.\n");
+		DestroyWindow(hwnd);
+		hwnd = NULL;
+	}
+	else
+	{
+		fprintf(gpFile, "WinMain()  > initialize() Successfull.\n");
+	}
+
+	//Show Window
+	ShowWindow(hwnd, iCmdShow); 
+	UpdateWindow(hwnd);
+
+	//Foregrounding and focusing the window
+	SetForegroundWindow(hwnd); // hwnd and not ghwnd coz still we are local to main where it is hwnd.
+	SetFocus(hwnd);// to bring focus on our window.
+
+	//Game Loop
+	while (bDone == FALSE)
+	{
+		if (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+		{
+			if (msg.message == WM_QUIT)
+				bDone = TRUE;
+			else
+			{
+				TranslateMessage(&msg);
+				DispatchMessage(&msg);
+			}
+		}
+		else
+		{
+			if (gbActiveWindow == TRUE)
+			{
+				if (gbEscapeKeyIsPressed == TRUE)
+					bDone = TRUE;
+			}
+			//Render the scene
+			display();
+
+			//update the scende
+			update();
+		}
+	}
+	uninitialize();
+
+	return((int)msg.wParam);
+}
+
+//Call Back Function
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT iMsg, WPARAM wParam, LPARAM lParam)
+{
+	//Function declaration
+	void ToggleFullScreen(void);
+	void resize(int, int);
+	void uninitialize(void);
+
+	//variable declarations
+
+	//code
+	switch (iMsg)
+	{
+	case WM_CREATE:
+		memset(&wpPrev, 0, sizeof(WINDOWPLACEMENT));
+		wpPrev.length = sizeof(WINDOWPLACEMENT);
+		break;
+	case WM_SETFOCUS:
+		gbActiveWindow = TRUE;
+		break;
+	case WM_KILLFOCUS:
+		gbActiveWindow = FALSE;
+		break;
+	case WM_ERASEBKGND://EraseBackGround
+//		return(0);
+		break;
+	case WM_CHAR:
+		switch (wParam)
+		{
+		case 'F':
+		case 'f':
+			if (gbFullScreen == FALSE)
+			{
+				ToggleFullScreen();
+				gbFullScreen = TRUE;
+			}
+			else
+			{
+				ToggleFullScreen();
+				gbFullScreen = FALSE;
+			}
+			break;
+		default:
+			break;
+		}
+		break;
+	case WM_KEYDOWN:
+		switch (wParam)
+		{
+		case VK_ESCAPE: 
+			if (gbEscapeKeyIsPressed == FALSE)
+				gbEscapeKeyIsPressed = TRUE;
+			break;
+		default:
+			break;
+		}
+		break;
+	case WM_SIZE:
+		resize(LOWORD(lParam), HIWORD(lParam));
+		break;
+	case WM_CLOSE:
+		uninitialize();
+		break;
+	case WM_DESTROY:
+		PostQuitMessage(0);
+		break;
+	default:
+		break;
+	}
+
+	return(DefWindowProc(hwnd, iMsg, wParam, lParam));
+}
+
+void ToggleFullScreen(void)
+{
+	//variable declarations
+	static DWORD dwStyle;
+	static WINDOWPLACEMENT wp;
+	MONITORINFO mi;
+
+	//code
+	wp.length = sizeof(WINDOWPLACEMENT);
+
+	if (gbFullScreen == FALSE)
+	{
+		dwStyle = GetWindowLong(ghwnd, GWL_STYLE); // give me long type of a value of my window, with its style. GWL = Get Window Long and put it in dwStyle
+		if (dwStyle & WS_OVERLAPPEDWINDOW)
+		{
+			mi.cbSize = sizeof(MONITORINFO);
+
+			if (GetWindowPlacement(ghwnd, &wp) && GetMonitorInfo(MonitorFromWindow(ghwnd, MONITORINFOF_PRIMARY), &mi))//&wp is parameterized ret value, it is passed empty and gets filled by the funciton
+			{
+				SetWindowLong(ghwnd, GWL_STYLE, dwStyle & ~WS_OVERLAPPEDWINDOW);
+				SetWindowPos(ghwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+			}
+			ShowCursor(FALSE); //hide cursor
+			gbFullScreen = TRUE;
+		}
+	}
+	else
+	{
+		SetWindowLong(ghwnd, GWL_STYLE, dwStyle | WS_OVERLAPPEDWINDOW);
+		SetWindowPlacement(ghwnd, &wp);
+		SetWindowPos(ghwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOZORDER | SWP_FRAMECHANGED);
+		ShowCursor(TRUE);
+		gbFullScreen = FALSE;
+	}
+}
+
+VkResult initialize(void)
+{
+	//functions prototypes
+	VkResult fillInstanceExtensionNames(void);
+
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+
+	//code
+	vkResult = fillInstanceExtensionNames();
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "WinMain() > initialize() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "WinMain()  > initialize() Successfull.\n");
+	}
+
+	return(vkResult);
+}
+
+void resize(int width, int height)
+{
+	//code
+}
+
+void display(void)
+{
+	//variable declarations
+
+	//code
+}
+
+void update(void)
+{
+	//code
+}
+
+void uninitialize(void)
+{
+	//function declarations
+	void ToggleFullScreenVoid(void);
+	
+	//code
+	if (gbFullScreen)
+	{
+		ToggleFullScreen();
+	}
+
+	if (ghwnd)
+	{
+		DestroyWindow(ghwnd);
+		ghwnd = NULL;
+	}
+
+	if (gpFile)
+	{
+		fprintf(gpFile, "Uninitialize() > Program Terminated Successfully.\n");
+		fclose(gpFile);
+		gpFile = NULL;
+	}
+}
+
+// ***************************************************************************
+// ======================== VULKAN RELATED FUNCTIONS ========================
+// ***************************************************************************
+
+VkResult fillInstanceExtensionNames(void)
+{
+	//variable declarations
+	VkResult vkResult = VK_SUCCESS;
+	VkExtensionProperties* vkExtensionProperties_array = NULL;
+
+	// Step 1 Find how many instance extensions are supported by the Vulkan driver of this 
+	//version and keep that count in a local variable.
+	uint32_t instanceExtensionCount = 0;
+	vkResult = vkEnumerateInstanceExtensionProperties(NULL, &instanceExtensionCount, NULL);
+	//1: Which layer's extension you want - Name of the layer
+	//2: 
+	//3: Array of extension-property
+	vkResult = vkEnumerateInstanceExtensionProperties(NULL, &instanceExtensionCount, NULL);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "First call to initialize() > vkEnumerateInstanceExtensionProperties() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "First call to initialize() > vkEnumerateInstanceExtensionProperties() Successfull.\n");
+	}
+
+	vkExtensionProperties_array = (VkExtensionProperties*)malloc(sizeof(VkExtensionProperties) * instanceExtensionCount);
+	//Here there should be error checking for 'malloc'
+	
+	//Step 2: Allocate and fill Struct VkExtensionProperties array corresponding to above count.
+	vkResult = vkEnumerateInstanceExtensionProperties(NULL, &instanceExtensionCount, vkExtensionProperties_array);
+	if (vkResult != VK_SUCCESS)
+	{
+		fprintf(gpFile, "Second call to initialize() > vkEnumerateInstanceExtensionProperties() Failed.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "Second call to initialize() > vkEnumerateInstanceExtensionProperties() Successfull.\n");
+	}
+
+	//Step 3: Fill and display a local string array of extension names, obtained from VkExtensionProperties
+	char** instanceExtensionNames_array = NULL;
+	instanceExtensionNames_array = (char**)malloc(sizeof(char*) * instanceExtensionCount);
+	//Here there should be error checking for 'malloc'
+
+	for (uint32_t i = 0; i < instanceExtensionCount; i++)
+	{
+		instanceExtensionNames_array[i] = (char*)malloc(sizeof(char) * strlen(vkExtensionProperties_array[i].extensionName) + 1);
+		memcpy(instanceExtensionNames_array[i], vkExtensionProperties_array[i].extensionName, strlen(vkExtensionProperties_array[i].extensionName) + 1);
+		fprintf(gpFile, "FillInstanceExtensionNames() : VulkanExtensionName = %s\n\n", instanceExtensionNames_array[i]);
+	}
+
+	//Step4: As NOT required henceforth, free the VkExtensionProperties array
+	free(vkExtensionProperties_array);
+	vkExtensionProperties_array = NULL;
+
+	//Step 5: Find whether above extension names contain our required two extensions 
+	VkBool32 vulkanSurfaceExtensionFound = VK_FALSE;
+	VkBool32 vulkanSurfaceWIN32ExtensionFound = VK_FALSE;
+	for (uint32_t i = 0; i < instanceExtensionCount; i++)
+	{
+		if (strcmp(instanceExtensionNames_array[i], VK_KHR_SURFACE_EXTENSION_NAME) == 0)
+		{
+			vulkanSurfaceExtensionFound = VK_TRUE;
+			enabledInstanceExtensionNames_array[enabledInstanceExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
+		}
+		if (strcmp(instanceExtensionNames_array[i], VK_KHR_WIN32_SURFACE_EXTENSION_NAME) == 0)
+		{
+			vulkanSurfaceWIN32ExtensionFound = VK_TRUE;
+			enabledInstanceExtensionNames_array[enabledInstanceExtensionCount++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+		}
+	}
+
+	//Step 6: As NOT required henceforth, free the local strings array
+	for (uint32_t i = 0; i < instanceExtensionCount; i++)
+	{
+		free(instanceExtensionNames_array[i]);
+	}
+	free(instanceExtensionNames_array);
+	instanceExtensionNames_array = NULL;
+
+	//Step7: Print whether our Vulkan driver supports our required Extensions names or not.
+	if (vulkanSurfaceExtensionFound == VK_FALSE)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "VK_KHR_SURFACE_EXTENSION_NAME not found.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "VK_KHR_SURFACE_EXTENSION_NAME found.\n");
+	}
+
+	if (vulkanSurfaceWIN32ExtensionFound == VK_FALSE)
+	{
+		vkResult = VK_ERROR_INITIALIZATION_FAILED;
+		fprintf(gpFile, "VK_KHR_WIN32_SURFACE_EXTENSION_NAME not found.\n");
+		return(vkResult);
+	}
+	else
+	{
+		fprintf(gpFile, "VK_KHR_WIN32_SURFACE_EXTENSION_NAME found.\n");
+	}
+
+	//Step 8 :  Print ONLY supported Extensions names
+	for (uint32_t i = 0; i < enabledInstanceExtensionCount; i++)
+	{
+		fprintf(gpFile, "fillInstanceExtensionNames > enabledVulkanInstanceExtensionName = %s\n\n", enabledInstanceExtensionNames_array[i]);
+	}
+	return(vkResult);
+}
+
+
+
